@@ -42,8 +42,6 @@ Pins and assignments apply to every item of that type, including future pickups.
 
 ## Save, reset or remove
 
-**Save your game to keep changes.** You can keep your existing character and layout when updating from alpha.5. Loading an older save restores its layout. Order, pairs, pins and assignments are shared across grouped inventories. The backpack, stashes, your trade stock and the trader’s stock each remember their own folds. All stashes share one set.
-
 - To follow SortingPlus or the default order again, right-click a header → **Restore automatic order**. This keeps your pairs.
 - To clear all layout preferences, right-click a header → **Reset Inventory Sections...**, confirm and save. MCM and SortingPlus settings stay intact.
 - To uninstall, close the game and disable the mod in MO2. Reset and save first if you want to remove the preferences from that save.
