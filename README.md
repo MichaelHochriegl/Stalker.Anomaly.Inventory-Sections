@@ -4,6 +4,9 @@ Organize your backpack in **S.T.A.L.K.E.R. Anomaly** with collapsible sections. 
 
 Built for **GAMMA 0.9.5.1**. English only. In-game verification is still pending.
 
+> [!IMPORTANT]
+> **Modpack authors need prior written permission from MichaelHochriegl/Dr_Cox1911.** This applies to the original mod and modified versions, including packs that download the mod during installation. See the [Inventory Sections License 1.0](LICENSE).
+
 ## Install or update
 
 1. Under **Releases → Assets**, download the `Inventory-Sections-…zip` mod archive. Skip GitHub’s **Source code** downloads.
@@ -52,3 +55,7 @@ Pins and assignments apply to every item of that type, including future pickups.
 **Missing item options?** Open your backpack outside trade or looting. Check the current filter and expand folded sections. Special groups such as Favorites allow pinning but block reassignment.
 
 **Still stuck?** Turn on **Log layout details** in MCM, reopen the window and look for `[Inventory Sections]` in the X-Ray log. Include the build number, window, filter, last action, resolution and a screenshot or relevant log lines in your report. For crashes, include the fatal error and Lua traceback.
+
+## License
+
+The [Inventory Sections License 1.0](LICENSE) allows private edits. If you share a copy, include the complete editable source, keep the original credits and distribute it under the same license. Mark modified versions clearly and describe your changes. Modpacks also require prior written permission.

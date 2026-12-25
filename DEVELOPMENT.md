@@ -21,7 +21,7 @@ The profile suite loads installed inventory, sorting and Fast Transfer methods. 
 - **Release preview.** Run `python3 tools/package.py --release v1.0.0-alpha.6` to build `dist/Inventory-Sections-v1.0.0-alpha.6.zip`. Use the intended tag. This runs the same checks, stamps the log version inside the ZIP and leaves source files alone. Both modes refuse to overwrite a ZIP.
 - **GitHub.** Commit the workflow and sources before tagging. Pushes and pull requests run the portable checks. Publishing a release or prerelease runs them on the tagged commit and attaches the verified ZIP. Saving a draft does nothing. Only the upload job has write access. An existing asset with the same name is preserved.
 
-Use a version tag such as `v1.0.0` or `v1.0.0-beta.1`. The archive contains only `README.md` and `gamedata/` at the root. The log adds its own leading `v`. The release tag does not change the save format. Alpha.6 uses the same version 1 preferences as alpha.5 and fixes Shift release on Inventory Tetris loot panes.
+Use a version tag such as `v1.0.0` or `v1.0.0-beta.1`. Both package modes include `README.md`, the full [Inventory Sections License 1.0](LICENSE) in `LICENSE` and `gamedata/` at the ZIP root. The log adds its own leading `v`. The release tag does not change the save format. Alpha.6 uses the same version 1 preferences as alpha.5 and fixes Shift release on Inventory Tetris loot panes.
 
 ## In-game release checks
 

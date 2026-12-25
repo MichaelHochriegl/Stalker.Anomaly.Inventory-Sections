@@ -30,7 +30,10 @@ def sources():
     if found != RUNTIME:
         raise ValueError(f"Missing files: {sorted(RUNTIME - found)}, "
                          f"unexpected files: {sorted(found - RUNTIME)}")
-    return {name: (ROOT / name).read_bytes() for name in ["README.md", *sorted(RUNTIME)]}
+    files = {name: (ROOT / name).read_bytes() for name in ["README.md", "LICENSE", *sorted(RUNTIME)]}
+    if not files["LICENSE"].startswith(b"Inventory Sections License 1.0"):
+        raise ValueError("Expected Inventory Sections License 1.0 in LICENSE")
+    return files
 
 
 def next_alpha(current):
