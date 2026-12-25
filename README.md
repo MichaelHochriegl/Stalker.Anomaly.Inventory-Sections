@@ -2,7 +2,7 @@
 
 Organize your backpack in **S.T.A.L.K.E.R. Anomaly** with collapsible sections. Put Medical next to Food & drink, pin bandages to the top, and see how much weight each section adds. The layout changes where icons appear. Your carrying capacity, stacks and item transfers still work as usual.
 
-Built for **GAMMA 0.9.5.1**. English only. In-game verification is still pending.
+Built for **GAMMA 0.9.5.1**, but should work for Anomaly as well. English only.
 
 > [!IMPORTANT]
 > **Modpack authors need prior written permission from MichaelHochriegl/Dr_Cox1911.** This applies to the original mod and modified versions, including packs that download the mod during installation. See the [Inventory Sections License 1.0](LICENSE).
