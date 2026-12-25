@@ -1,0 +1,39 @@
+-- Register only Inventory Sections settings. MCM may call on_mcm_load
+-- before any UI or actor exists. Read settings later, on inventory open.
+local options = {
+    {"enabled", true}, {"stashes", true}, {"trade", true},
+    {"drag", true}, {"colors", true}, {"counts", true}, {"weights", true},
+    {"height", 22, 18, 30, 1}, {"opacity", 155, 40, 240, 5},
+    {"diagnostics", false}
+}
+
+function on_mcm_load()
+    local gr = {}
+    for _, spec in ipairs(options) do
+        if spec[1] == "colors" or spec[1] == "diagnostics" then
+            gr[#gr + 1] = {id="line", type="line"}
+        end
+        local numeric = spec[3] ~= nil
+        gr[#gr + 1] = {id=spec[1], type=numeric and "track" or "check",
+                       val=numeric and 2 or 1, def=spec[2],
+                       min=spec[3], max=spec[4], step=spec[5]}
+    end
+    return {id="inventory_sections", sh=true, gr=gr}
+end
+
+function settings()
+    local result = {}
+    local mcm = rawget(_G, "ui_mcm")
+    for _, spec in ipairs(options) do
+        local key, value = spec[1], spec[2]
+        if mcm and mcm.get then
+            local v = mcm.get("inventory_sections/" .. key)
+            if type(v) == "boolean" and not spec[3] then value = v end
+            if spec[3] and type(v) == "number" and v == v then
+                value = math.floor(math.max(spec[3], math.min(spec[4], v)) + 0.5)
+            end
+        end
+        result[key] = value
+    end
+    return result
+end

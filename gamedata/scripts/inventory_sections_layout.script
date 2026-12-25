@@ -1,0 +1,292 @@
+-- Inventory Sections. This module has no X-Ray or MCM dependencies.
+-- The primary kind supplies an optional SortingPlus rank. Equal ranks
+-- keep their own identities and use this list as the tie breaker.
+local definitions, kinds, keys = {}, {}, {}
+local function define(key, title, rank, primary, rgb, aliases)
+    local spec = {key=key, title=title, order=rank, primary=primary, rgb=rgb,
+                  index=#definitions + 1}
+    definitions[spec.index] = spec
+    keys[key] = spec
+    kinds[primary] = spec
+    for name in string.gmatch(aliases or "", "%S+") do kinds[name] = spec end
+    return spec
+end
+
+local favorites = define("favorites", "Favorites", -2, "favorites", {240,195,96})
+local loadout = define("loadout", "Carried magazines", -1, "loadout", {99,203,160})
+local magazines = define("magazines", "Magazines", 0, "mags", {129,176,213})
+define("weapons", "Weapons", 1, "w_rifle", {196,154,111},
+       "w_sniper w_smg w_shotgun w_pistol w_melee w_misc w_base w_explosive w_mbolt")
+define("attachments", "Attachments", 1.5, "i_attach", {181,160,130})
+define("gear", "Armor & gear", 2, "o_heavy", {148,181,173},
+       "o_sci o_medium o_light o_helmet i_backpack")
+define("artifacts", "Artifacts", 3, "i_arty", {117,208,211},
+       "i_arty_junk i_arty_cont artefact")
+define("devices", "Devices", 4, "i_device", {131,175,223}, "i_wearable_module")
+define("tools", "Tools & repair", 5, "i_tool", {213,171,105},
+       "i_repair i_kit i_wearable_kit")
+define("medical", "Medical", 6, "i_medical", {229,130,121})
+define("food", "Food & drink", 7, "i_food", {170,195,111}, "i_drink consumable")
+define("meat", "Mutant meat", 7, "i_mutant_cooked", {198,155,122}, "i_mutant_raw")
+define("quest", "Quest items", 8, "i_quest", {228,195,115})
+define("notes", "Documents", 8, "i_letter", {207,198,161})
+local ammo = define("ammo", "Ammunition", 9, "w_ammo", {204,178,107})
+local components = define("components", "Ammo components", 9.5, "ammo_parts", {194,161,99})
+define("trophies", "Mutant parts", 10, "i_mutant_part", {168,176,126}, "i_mutant_belt")
+define("misc", "Miscellaneous", 11, "i_misc", {165,170,178})
+define("upgrades", "Upgrades", 12, "i_upgrade", {165,158,210}, "upgrade_kit")
+define("parts", "Parts", 13, "i_part", {155,168,181})
+define("patches", "Faction patches", 14, "faction_patch", {173,185,148})
+local other = define("other", "Other", 90, "na", {153,162,165})
+local junk = define("junk", "Junk", 100, "junk", {177,144,129})
+
+function category(kind, mag, component, favorite, trash, carried)
+    if mag and carried then return loadout end
+    if favorite then return favorites end
+    if trash then return junk end
+    if mag then return magazines end
+    if component then return components end
+    return kinds[kind] or other
+end
+
+local function rank(spec, ranks)
+    if ranks then
+        local n = ranks[spec.primary]
+        if type(n) == "number" and n == n then return n end
+        if spec == components and type(ranks[ammo.primary]) == "number" then
+            return ranks[ammo.primary] + 0.5
+        end
+    end
+    return spec.order
+end
+
+-- First fit within a single section. For a fixed footprint, a rejected
+-- location can never become available later in the same pass.
+local function fit(rows, start, cols, w, h, minimum)
+    local key = (h - 1) * cols + w
+    local i = math.max(start[key] or 0, minimum)
+    while true do
+        local x, y = i % cols, math.floor(i / cols)
+        local free = x + w <= cols
+        if free then
+            for r = y + 1, y + h do
+                local row = rows[r]
+                if not row then break end
+                for c = x + 1, x + w do
+                    if row[c] then free = false; break end
+                end
+                if not free then break end
+            end
+        end
+        if free then
+            for r = y + 1, y + h do
+                local row = rows[r] or {}
+                rows[r] = row
+                for c = x + 1, x + w do row[c] = true end
+            end
+            start[key] = i + w
+            return x, y
+        end
+        i = i + 1
+    end
+end
+
+function lookup(key)
+    return keys[key]
+end
+
+function assignable(key)
+    local spec = keys[key]
+    return spec and spec ~= favorites and spec ~= junk and spec ~= loadout
+end
+
+-- Always return a complete order. A filtered tab may have only two
+-- categories, but moving one must not erase the user's other choices.
+function sequence(ranks, order, links)
+    local list, seen = {}, {}
+    for _, key in ipairs(order or {}) do
+        if keys[key] and not seen[key] then
+            list[#list+1], seen[key] = key, true
+        end
+    end
+    local rest = {}
+    for _, spec in ipairs(definitions) do
+        if not seen[spec.key] then rest[#rest+1] = spec end
+    end
+    table.sort(rest, function(a, b)
+        local ra, rb = rank(a, ranks), rank(b, ranks)
+        if ra == rb then return a.index < b.index end
+        return ra < rb
+    end)
+    for _, spec in ipairs(rest) do list[#list+1] = spec.key end
+    -- Place both halves at the earlier section's rank. The underlying
+    -- order is left alone until the user actually moves a section.
+    if links and next(links) then
+        local joined, used = {}, {}
+        for _, key in ipairs(list) do
+            if not used[key] then
+                joined[#joined+1], used[key] = key, true
+                local mate = links[key]
+                if keys[mate] and links[mate] == key and not used[mate] then
+                    joined[#joined+1], used[mate] = mate, true
+                end
+            end
+        end
+        return joined
+    end
+    return list
+end
+
+local function pin_first(a, b)
+    if a.pin == b.pin then return a.source_index < b.source_index end
+    if not b.pin then return true end
+    if not a.pin then return false end
+    return a.pin < b.pin
+end
+
+-- Coordinates are in the scroll view's local units. Only the horizontal
+-- axis has the game's aspect correction. Use the actual hit rectangle so
+-- scaled icons and stacks whose top item lost its grid area still fit.
+local function park(item)
+    -- Keep native visibility flags for the game's stack and trade logic.
+    item.x, item.y = -8192, -8192
+end
+
+local function place(group, left, top, width, dx, dy, gap, bar)
+    local cols = math.floor(width / dx)
+    local inset = (width - cols * dx) / 2
+    group.x, group.y, group.width = left, top, width
+    group.bar = bar
+    top = top + bar + 1
+    local rows, start, minimum = {}, {}, 0
+    if group.pinned then table.sort(group.items, pin_first) end
+    for _, item in ipairs(group.items) do
+        item.folded = group.folded
+        if group.folded then
+            park(item)
+        else
+            local w, h = item.width, item.height
+            assert(w > 0 and w <= width and h > 0 and h <= 32 * dy,
+                   "unsupported icon size for " .. item.section)
+            local cw = math.min(cols, math.max(1, math.ceil(w / dx)))
+            local ch = math.max(1, math.ceil(h / dy))
+            local x, y = fit(rows, start, cols, cw, ch, minimum)
+            -- Don't backfill a hole in front of an earlier pin.
+            if item.pin then minimum = y * cols + x + cw end
+            item.x = left + math.max(0, math.min(inset + x * dx, width - w))
+            item.y = top + y * dy + math.min(1, gap / 2)
+        end
+    end
+    return top + #rows * dy + 3
+end
+
+local function minimum_width(group, dx)
+    local w = math.max(160, dx)
+    if not group.folded then
+        for _, item in ipairs(group.items) do w = math.max(w, item.width) end
+    end
+    return math.ceil(w)
+end
+
+-- A Shift sweep can span several refreshes. Reuse the last rectangles
+-- only for a subset of the same cells. A stack can promote a new head
+-- without changing the icon. Additions and resizes need a fresh layout.
+local function keep_slots(groups, entries, previous)
+    local headers, old_count = {}, 0
+    for _, old in ipairs(previous.groups) do
+        headers[old.spec.key] = old
+        old_count = old_count + #old.items
+    end
+    if not previous.gaps and #entries >= old_count then return false end
+    for _, group in ipairs(groups) do
+        local old = headers[group.spec.key]
+        if not old or old.folded ~= group.folded then return false end
+        for _, item in ipairs(group.items) do
+            local slot = previous.placed[item.ci]
+            if not slot or slot.section ~= item.section or slot.spec.key ~= group.spec.key
+               or (slot.id ~= item.id and slot.count <= item.count)
+               or slot.width ~= item.width or slot.height ~= item.height then return false end
+        end
+    end
+    -- Retain the entire pane, including the other half of a pair and
+    -- scroll extent. Counts and weights above each gap are still live.
+    for _, group in ipairs(groups) do
+        local old = headers[group.spec.key]
+        group.x, group.y, group.width = old.x, old.y, old.width
+        group.compact, group.bar = old.compact, old.bar
+        for _, item in ipairs(group.items) do
+            local slot = previous.placed[item.ci]
+            item.x, item.y, item.folded = slot.x, slot.y, slot.folded
+        end
+    end
+    return true
+end
+
+function plan(entries, width, size, gap, ratio, bar, ranks, order, folded, links, totals)
+    assert(width >= 160 and width <= 4096 and size >= 4 and size <= 256
+           and gap >= 0 and gap <= 32 and ratio > 0.1 and ratio <= 3,
+           "unsupported bag dimensions")
+    local dy = size + gap
+    local dx = dy * ratio
+    local cols = math.floor(width / dx)
+    assert(cols >= 1 and cols <= 128, "unsupported grid width")
+    local groups, by_key = {}, {}
+    for i, item in ipairs(entries) do
+        local spec = item.spec
+        local group = by_key[spec.key]
+        if not group then
+            group = {spec=spec, items={}, count=0, kg=0, known=true,
+                     folded=folded and folded[spec.key] or false}
+            by_key[spec.key] = group
+        end
+        item.source_index = i
+        if item.pin then group.pinned = true end
+        group.items[#group.items + 1] = item
+        group.count = group.count + item.count
+        group.kg = group.kg + (item.kg or 0)
+        if not item.kg then group.known = false end
+    end
+    for _, key in ipairs(sequence(ranks, order, links)) do
+        if by_key[key] then groups[#groups+1] = by_key[key] end
+    end
+
+    -- The optional revealed loot view uses the same planner and supplies
+    -- the owning container on its cells, just like Inventory Sections.
+    local first = entries[1] and entries[1].ci
+    local cc = first and first.container
+    local prior = cc and cc.inv_sections
+    if prior and prior.live and prior.groups and prior.height and prior.width == width
+       and cc.inv_sections_hold and cc:inv_sections_hold() and keep_slots(groups, entries, prior) then
+        prior.gaps = true
+        return groups, prior.height
+    end
+    if prior then prior.gaps = nil end
+
+    local top, i = 0, 1
+    while i <= #groups do
+        local group, other = groups[i], groups[i+1]
+        local split
+        if other and links and links[group.spec.key] == other.spec.key then
+            local min_left, min_right = minimum_width(group, dx), minimum_width(other, dx)
+            local room = width - 6
+            if min_left + min_right <= room then
+                split = math.max(min_left, math.min(math.floor(room/2), room - min_right))
+            end
+        end
+        if split then
+            local right = width - split - 6
+            local narrow = totals and math.min(split, right) < 260
+            local h = narrow and (bar + 16) or bar
+            group.compact, other.compact = narrow, narrow
+            local a = place(group, 0, top, split, dx, dy, gap, h)
+            local b = place(other, split+6, top, right, dx, dy, gap, h)
+            top, i = math.max(a, b), i + 2
+        else
+            -- Missing partner, narrow bag or oversized icons. Keep the
+            -- link saved so widening the bag restores the split.
+            top = place(group, 0, top, width, dx, dy, gap, bar)
+            i = i + 1
+        end
+    end
+    return groups, top
+end

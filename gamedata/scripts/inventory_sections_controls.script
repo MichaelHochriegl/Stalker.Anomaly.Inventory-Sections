@@ -1,0 +1,404 @@
+-- Header gestures and the native UIInventory properties list.
+-- No alternate item drag/drop handler or inventory-wide key bindings.
+local PAGE = 9
+local installed
+local function warn(err)
+    printf("[Inventory Sections] Controls error (%s)", tostring(err))
+end
+
+local function active(cc)
+    local s = cc and cc.inv_sections
+    return s and s.live and cc:IsShown() and not cc.sorter and not cc.deferred
+           and not cc.ignore_scroll and s.groups and s
+end
+
+local function current_group(s, key)
+    for i, group in ipairs(s.groups) do
+        if group.spec.key == key then return group, i end
+    end
+end
+
+local function refresh(cc, key, top, item_id)
+    local gui = cc.owner
+    for _, bag in pairs(gui.CC) do
+        local state = bag.inv_sections
+        if state and state.live then state.dirty = true end
+    end
+    local s = cc.inv_sections
+    s.focus = {key=key, top=top, id=item_id}
+end
+
+local function header_action(cc, key, op, target)
+    local s = active(cc)
+    if not s then return end
+    local group = current_group(s, key)
+    if not group then return end
+    local rules = inventory_sections_rules
+    local top = group.y - (cc.scroll_pos or 0)
+    if op == "toggle" then
+        rules.fold(cc.ID, key, not group.folded)
+    elseif op == "expand" then
+        rules.expand_all(cc.ID)
+    elseif op == "collapse" then
+        for _, g in ipairs(s.groups) do rules.fold(cc.ID, g.spec.key, true) end
+    elseif op == "pair" and current_group(s, target) then
+        rules.pair(key, target)
+    elseif op == "unpair" then
+        rules.unpair(key)
+    elseif op == "swap" then
+        rules.swap(key, s.ranks)
+    elseif op == "auto" then
+        rules.automatic()
+    elseif op == "move" then
+        rules.move(key, target, s.ranks)
+    elseif op == "reset" then
+        rules.load(nil)
+    else
+        return
+    end
+    refresh(cc, key, top)
+end
+
+-- Inspect the object again at selection time. A context menu can
+-- outlive a transfer, a stack change or even a reused object ID.
+local function selection(gui, id, sec)
+    if gui.mode ~= "inventory" or not id or not sec then return end
+    local cc = gui.CC.actor_bag
+    local s = active(cc)
+    if not s then return end
+    local ci = cc:GetCell_ID(id)
+    local entry = ci and s.placed[ci]
+    if not entry or entry.section ~= sec or entry.folded then return end
+    local obj = level.object_by_id(id)
+    if obj and obj:section() == sec then return entry, cc end
+end
+
+local function item_action(gui, id, sec, op, key)
+    local entry, cc = selection(gui, id, sec)
+    if not entry then return end
+    local rules = inventory_sections_rules
+    if op == "pin" then
+        rules.toggle_pin(sec)
+    elseif op == "assign" and inventory_sections_layout.assignable(entry.base.key) then
+        rules.assign(sec, key)
+    else
+        return
+    end
+    local dest = rules.resolve(sec, entry.base).key
+    rules.fold(cc.ID, dest, false)
+    refresh(cc, dest, nil, id)
+end
+
+local function queue_categories(gui, id, sec, page)
+    local entry, cc = selection(gui, id, sec)
+    if not entry or not inventory_sections_layout.assignable(entry.base.key) then return end
+    cc.inv_sections.pending = {op="categories", id=id, sec=sec, page=page}
+end
+
+-- UICellProperties closes itself AFTER dispatching the chosen command.
+-- Queue a submenu for the next bag update so the closing event cannot
+-- dismiss the new list or trigger an unrelated action in the inventory.
+local function dispatch(gui, bag, cmd)
+    local cc = gui.CC[bag]
+    local s = active(cc)
+    if not s then return end
+    if cmd.op == "categories" then
+        queue_categories(gui, cmd.id, cmd.sec, cmd.page)
+    elseif cmd.op == "assign" then
+        item_action(gui, cmd.id, cmd.sec, cmd.op, cmd.key)
+    elseif cmd.op == "confirm" or cmd.op == "partners" then
+        s.pending = cmd
+    else
+        header_action(cc, cmd.key, cmd.op, cmd.target)
+    end
+end
+
+local function candidates(s, key)
+    local links = inventory_sections_rules.partners()
+    local list = {}
+    for _, group in ipairs(s.groups) do
+        if group.spec.key ~= key and not links[group.spec.key] then
+            list[#list+1] = group.spec
+        end
+    end
+    return list
+end
+
+local function make_menu(cc, s, req)
+    local layout, rules = inventory_sections_layout, inventory_sections_rules
+    local gui = cc.owner
+    local actions, names, params = {}, {}, {}
+    local function add(label, op, target, key)
+        local n = #names + 1
+        actions[n], names[n] = "InvSectionsCommand", label
+        params[n] = {cc.ID, {op=op, target=target, key=key or req.key,
+                              id=req.id, sec=req.sec, page=target}}
+    end
+    if req.op == "categories" then
+        local entry = selection(gui, req.id, req.sec)
+        if not entry then return end
+        local choices = {}
+        for _, key in ipairs(layout.sequence()) do
+            if layout.assignable(key) then choices[#choices+1] = layout.lookup(key) end
+        end
+        table.sort(choices, function(a,b) return a.title < b.title end)
+        local page = req.page
+        local first = (page - 1) * PAGE + 1
+        local chosen = rules.assignment(req.sec)
+        local auto = "Automatic (" .. entry.base.title .. ")"
+        add((not chosen and "* " or "") .. auto, "assign")
+        if page > 1 then add("st_invsec_previous", "categories", page-1) end
+        for n = first, math.min(first + PAGE - 1, #choices) do
+            local spec = choices[n]
+            add((chosen == spec.key and "* " or "") .. spec.title, "assign", nil, spec.key)
+        end
+        if first + PAGE <= #choices then add("st_invsec_next", "categories", page+1) end
+    elseif req.op == "partners" then
+        if not current_group(s, req.key) or rules.partners()[req.key] then return end
+        local choices = candidates(s, req.key)
+        local first = (req.page - 1) * PAGE + 1
+        if first > #choices then return end
+        if req.page > 1 then add("st_invsec_previous", "partners", req.page-1) end
+        for n = first, math.min(first + PAGE - 1, #choices) do
+            add(choices[n].title, "pair", choices[n].key)
+        end
+        if first + PAGE <= #choices then add("st_invsec_next", "partners", req.page+1) end
+    elseif req.op == "confirm" then
+        add("st_invsec_cancel", "cancel")
+        add("st_invsec_confirm", "reset")
+    else
+        local group, i = current_group(s, req.key)
+        if not group then return end
+        add(group.folded and "st_invsec_expand_one" or "st_invsec_fold_one", "toggle")
+        local mate = rules.partners()[req.key]
+        local up, down = i-1, i+1
+        if mate then
+            add("st_invsec_unpair", "unpair")
+            add("st_invsec_swap", "swap")
+            if s.groups[up] and s.groups[up].spec.key == mate then up = up-1 end
+            if s.groups[down] and s.groups[down].spec.key == mate then down = down+1 end
+        elseif #candidates(s, req.key) > 0 then
+            add("st_invsec_pair", "partners", 1)
+        end
+        if up > 0 then add("st_invsec_up", "move", s.groups[up].spec.key) end
+        if down <= #s.groups then add("st_invsec_down", "move", s.groups[down].spec.key) end
+        add("st_invsec_first", "move", "first")
+        add("st_invsec_last", "move", "last")
+        if #rules.order() > 0 then add("st_invsec_auto_order", "auto") end
+        add("st_invsec_collapse", "collapse")
+        add("st_invsec_expand", "expand")
+        add("st_invsec_reset", "confirm")
+    end
+    gui.item_props:Reset(GetCursorPosition(), actions, names, params)
+end
+
+local function capture_hit(cc, s)
+    if not cc:IsCursorOverWindow() then return end
+    for i, g in ipairs(s.groups) do
+        local h = s.pool[i]
+        if h.bg:IsShown() and h.bg:IsCursorOverWindow() then return g.spec.key, i end
+    end
+end
+
+local function clear_preview(drag)
+    if drag.preview then
+        local h = drag.preview
+        h.caption:TextControl():SetText(h.title)
+        h.line:SetTextureColor(h.accent)
+        drag.preview = nil
+    end
+end
+
+function cancel(cc)
+    local gui = cc.owner
+    local drag = gui.inv_sections_press
+    if drag and drag.bag == cc.ID then
+        gui.inv_sections_press = nil
+        -- A filter change may put a real item under a held header.
+        -- Its release still belongs to the old header, even after Reset.
+        gui.inv_sections_swallowed[drag.button] = true
+        clear_preview(drag)
+    end
+    local s = cc.inv_sections
+    s.pending, s.focus = nil, nil
+end
+
+function service(cc, s)
+    local gui = cc.owner
+    local drag = gui.inv_sections_press
+    if s.opt.drag and drag and drag.bag == cc.ID and drag.button == DIK_keys.MOUSE_1 then
+        local key, i = capture_hit(cc, s)
+        local h = i and s.pool[i]
+        if drag.preview ~= h then clear_preview(drag) end
+        if h and not drag.preview then
+            local _, source = current_group(s, drag.key)
+            if source then
+                local text = h.title
+                if key == inventory_sections_rules.partners()[drag.key] then
+                    text = "Swap sides"
+                elseif drag.key ~= key then
+                    text = source < i and "Place after" or "Place before"
+                    if s.groups[i].width >= 320 then text = text .. "  " .. s.groups[i].spec.title end
+                end
+                h.caption:TextControl():SetText(text)
+                h.line:SetTextureColor(GetARGB(255, 255, 219, 126))
+                drag.preview = h
+            end
+        end
+    end
+    if s.pending and not gui.item_props:IsShown() then
+        local req = s.pending
+        s.pending = nil
+        if gui:IsShown() and active(cc) then make_menu(cc, s, req) end
+    end
+end
+
+local function blocked(gui)
+    return gui.item_in_hold or (gui.item_props and gui.item_props:IsShown())
+        or (gui.Picker_IsFocused and gui:Picker_IsFocused())
+        or (game and game.only_movekeys_allowed and game.only_movekeys_allowed())
+end
+
+local function mouse(gui, button, event)
+    local press = gui.inv_sections_press
+    local swallowed = gui.inv_sections_swallowed
+    if event == ui_events.WINDOW_KEY_RELEASED then
+        if swallowed[button] then
+            swallowed[button] = nil
+            return true
+        end
+        if not press or press.button ~= button then return false end
+        gui.inv_sections_press = nil
+        clear_preview(press)
+        local cc = gui.CC[press.bag]
+        local s = active(cc)
+        if not s or blocked(gui) then return true end
+        local key = capture_hit(cc, s)
+        if not key then return true end
+        if key == press.key then
+            local pos = GetCursorPosition()
+            if math.abs(pos.y - press.y) < 7 and math.abs(pos.x - press.x) < 7 then
+                if button == DIK_keys.MOUSE_1 then
+                    header_action(cc, key, "toggle")
+                elseif gui.item_props then
+                    s.pending = {op="header", key=key}
+                end
+            end
+        elseif button == DIK_keys.MOUSE_1 and s.opt.drag then
+            header_action(cc, press.key, "move", key)
+        end
+        return true
+    end
+    if event ~= ui_events.WINDOW_KEY_PRESSED then return false end
+    swallowed[button] = nil
+    if press then
+        if press.button ~= button then
+            swallowed[button] = true
+            return true
+        end
+        -- The window lost focus during the previous gesture.
+        gui.inv_sections_press = nil
+        clear_preview(press)
+    end
+    if blocked(gui) then return false end
+    for id, cc in pairs(gui.CC) do
+        local s = active(cc)
+        if s and not (cc.hold and cc.hold.idx) then
+            local key = capture_hit(cc, s)
+            if key then
+                local pos = GetCursorPosition()
+                gui.inv_sections_press = {bag=id, key=key, button=button, x=pos.x, y=pos.y}
+                return true
+            end
+        end
+    end
+    return false
+end
+
+-- Catch the entire header click before UIInventory fans the mouse event
+-- out to every bag. An ordinary item press always stays on the native path.
+function install()
+    if installed then return end
+    local class = ui_inventory and ui_inventory.UIInventory
+    local base = class and class.OnKeyboard
+    if not base then return end
+    class.OnKeyboard = function(self, dik, event, ...)
+        if self.inv_sections_bound and (dik == DIK_keys.MOUSE_1 or dik == DIK_keys.MOUSE_2) then
+            local ok, consumed = pcall(mouse, self, dik, event)
+            if ok and consumed then return true end
+            if not ok then
+                self.inv_sections_press = nil
+                warn(consumed)
+            end
+        end
+        return base(self, dik, event, ...)
+    end
+    installed = true
+end
+
+local function menu_subject(gui, obj, bag)
+    if gui.mode ~= "inventory" or bag ~= "actor_bag" or not obj then return end
+    local cc = gui.CC[bag]
+    local s = active(cc)
+    if not s then return end
+    local id, sec = obj:id(), obj:section()
+    local entry = selection(gui, id, sec)
+    if entry then s.subject = {id=id, sec=sec} end
+    return entry
+end
+
+local function selected(gui, id, bag)
+    local s = active(gui.CC[bag])
+    local subject = s and s.subject
+    if subject and subject.id == id then return subject.sec end
+end
+
+-- Extend the current instance's properties alongside the native actions.
+-- Never replace InitProperties or the lists of any other item addon.
+function bind(gui)
+    if gui.inv_sections_bound then return end
+    gui.inv_sections_swallowed = {}
+    gui.inv_sections_bound = true
+    gui.InvSectionsCommand = function(self, bag, cmd)
+        local ok, err = pcall(dispatch, self, bag, cmd)
+        if not ok then warn(err) end
+    end
+    if not (gui.properties and gui.item_props) then return end
+    gui.InvSectionsValid = function(self, obj, bag, _, edit)
+        local ok, entry = pcall(menu_subject, self, obj, bag)
+        if not ok then
+            warn(entry)
+            return false
+        end
+        return entry and (not edit or inventory_sections_layout.assignable(entry.base.key))
+    end
+    gui.InvSectionsPinName = function(self, id, bag)
+        local sec = selected(self, id, bag)
+        return inventory_sections_rules.pin(sec) and "st_invsec_unpin" or "st_invsec_pin"
+    end
+    gui.InvSectionsItem = function(self, id, bag, _, op)
+        local sec = selected(self, id, bag)
+        if not sec then return end
+        local ok, err
+        if op == "pin" then
+            ok, err = pcall(item_action, self, id, sec, op)
+        else
+            ok, err = pcall(queue_categories, self, id, sec, 1)
+        end
+        if not ok then warn(err) end
+    end
+    local last = 0
+    for _, p in pairs(gui.properties) do
+        if type(p.index) == "number" then last = math.max(last, p.index) end
+    end
+    gui.properties.inv_sections_pin = {
+        index=last+1, mode={inventory=true}, cont={actor_bag=true},
+        name_func={"InvSectionsPinName"}, precondition1={"InvSectionsValid", false},
+        action={"InvSectionsItem", "pin"}
+    }
+    gui.properties.inv_sections_move = {
+        index=last+2, mode={inventory=true}, cont={actor_bag=true},
+        name="st_invsec_assign", precondition1={"InvSectionsValid", true},
+        action={"InvSectionsItem", "categories"}
+    }
+end

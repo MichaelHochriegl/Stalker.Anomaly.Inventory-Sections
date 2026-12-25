@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="windows-1251"?>
+<string_table>
+    <string id="ui_mcm_menu_inventory_sections"><text>Inventory Sections</text></string>
+    <string id="ui_mcm_inventory_sections_enabled"><text>Enable inventory sections</text></string>
+    <string id="ui_mcm_inventory_sections_enabled_desc"><text>Group items in your backpack by type. Close and reopen the inventory to refresh.</text></string>
+    <string id="ui_mcm_inventory_sections_stashes"><text>Group stash contents</text></string>
+    <string id="ui_mcm_inventory_sections_stashes_desc"><text>Show sections in ordinary storage boxes. Corpse inventories and containers searched by Looting Takes Time keep their own layout.</text></string>
+    <string id="ui_mcm_inventory_sections_trade"><text>Group trade stock</text></string>
+    <string id="ui_mcm_inventory_sections_trade_desc"><text>Show sections on both sides of the trade screen. Items already offered for trade keep their original layout.</text></string>
+    <string id="ui_mcm_inventory_sections_colors"><text>Category colors</text></string>
+    <string id="ui_mcm_inventory_sections_colors_desc"><text>Give each section a tinted bar and accent line. Turn off for neutral gray headers.</text></string>
+    <string id="ui_mcm_inventory_sections_counts"><text>Show item counts</text></string>
+    <string id="ui_mcm_inventory_sections_counts_desc"><text>Count each item in a stack. Ammunition counts boxes, with rounds shown on the icon.</text></string>
+    <string id="ui_mcm_inventory_sections_weights"><text>Show section weights</text></string>
+    <string id="ui_mcm_inventory_sections_weights_desc"><text>Sum the current weight of items in the displayed section. A dash means some weights are unavailable.</text></string>
+    <string id="ui_mcm_inventory_sections_height"><text>Header height</text></string>
+    <string id="ui_mcm_inventory_sections_height_desc"><text>Adjust the height of each header in game UI units.</text></string>
+    <string id="ui_mcm_inventory_sections_opacity"><text>Header opacity</text></string>
+    <string id="ui_mcm_inventory_sections_opacity_desc"><text>Higher values make the header background more opaque.</text></string>
+    <string id="ui_mcm_inventory_sections_diagnostics"><text>Log layout details</text></string>
+    <string id="ui_mcm_inventory_sections_diagnostics_desc"><text>Write bag sizes, section counts and layout changes to the X-Ray log. Errors are always logged.</text></string>
+    <string id="ui_mcm_inventory_sections_drag"><text>Drag headers to reorder</text></string>
+    <string id="ui_mcm_inventory_sections_drag_desc"><text>Drop a section header on another header in the same bag to move it. Click to fold or expand. Right-click for more options.</text></string>
+    <string id="st_invsec_expand_one"><text>Expand section</text></string>
+    <string id="st_invsec_fold_one"><text>Collapse section</text></string>
+    <string id="st_invsec_up"><text>Move section up</text></string>
+    <string id="st_invsec_down"><text>Move section down</text></string>
+    <string id="st_invsec_first"><text>Move to first position</text></string>
+    <string id="st_invsec_last"><text>Move to last position</text></string>
+    <string id="st_invsec_auto_order"><text>Restore automatic order</text></string>
+    <string id="st_invsec_collapse"><text>Collapse visible sections</text></string>
+    <string id="st_invsec_expand"><text>Expand all in this bag</text></string>
+    <string id="st_invsec_pin"><text>Pin type to section top</text></string>
+    <string id="st_invsec_unpin"><text>Unpin item type</text></string>
+    <string id="st_invsec_assign"><text>Change section for type...</text></string>
+    <string id="st_invsec_previous"><text>Previous sections...</text></string>
+    <string id="st_invsec_next"><text>More sections...</text></string>
+    <string id="st_invsec_reset"><text>Reset Inventory Sections...</text></string>
+    <string id="st_invsec_cancel"><text>Cancel</text></string>
+    <string id="st_invsec_confirm"><text>Clear order, pairs, folds, pins and assignments</text></string>
+    <string id="st_invsec_pair"><text>Pair with another section...</text></string>
+    <string id="st_invsec_swap"><text>Swap pair sides</text></string>
+    <string id="st_invsec_unpair"><text>Unpair sections</text></string>
+</string_table>

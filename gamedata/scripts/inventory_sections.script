@@ -1,0 +1,515 @@
+-- Inventory Sections for Anomaly / GAMMA
+local VERSION = "1.0.0-alpha.6"
+local bags = {"actor_bag", "npc_bag", "actor_trade_bag", "npc_trade_bag"}
+local registered, conflict_reported
+local xml
+local function log(fmt, ...)
+    printf("[Inventory Sections] " .. fmt, ...)
+end
+
+local function point(x, y)
+    return vector2():set(x, y)
+end
+
+local function bounds(wnd, x, y, w, h)
+    wnd:SetWndPos(point(x, y))
+    wnd:SetWndSize(point(w, h))
+end
+
+-- All four controls share the native scroll content parent through the
+-- background. Parent visibility hides the entire header on pool reuse.
+local function create_header(cc, s)
+    if not xml then
+        local file = CScriptXmlInit()
+        file:ParseFile("inventory_sections.xml")
+        xml = file
+    end
+    local h = {bg=xml:InitStatic("band", cc.st)}
+    h.bg:Show(false)
+    s.pool[#s.pool + 1] = h
+    h.line = xml:InitStatic("band", h.bg)
+    h.caption = xml:InitStatic("caption", h.bg)
+    h.total = xml:InitStatic("total", h.bg)
+    for _, label in ipairs({h.caption, h.total}) do
+        local text = label:TextControl()
+        text:SetFont(GetFontLetterica16Russian())
+        if text.SetVTextAlignment then text:SetVTextAlignment(1) end
+    end
+    return h
+end
+
+local gray = {170, 179, 185}
+local function paint(h, group, opt)
+    local width, height = group.width, group.bar
+    local rgb = opt.colors and group.spec.rgb or gray
+    local r, g, b = rgb[1], rgb[2], rgb[3]
+    local right = opt.weights and not group.compact and 78 or 0
+    local label = (group.folded and "[+]  " or "[-]  ") .. group.spec.title
+    if opt.counts and not group.compact then label = label .. "  (" .. group.count .. ")" end
+    h.title, h.accent = label, GetARGB(235, r, g, b)
+    bounds(h.bg, group.x + 1, group.y + 1, width - 2, height - 1)
+    h.bg:SetTextureColor(GetARGB(opt.opacity, math.floor(r/4), math.floor(g/4), math.floor(b/4)))
+    bounds(h.line, 0, 0, 3, height - 1)
+    h.line:SetTextureColor(h.accent)
+    bounds(h.caption, 9, 0, width - 18 - right, opt.height - 1)
+    h.caption:TextControl():SetTextColor(GetARGB(255, 234, 232, 220))
+    h.caption:TextControl():SetText(label)
+    local show_total = opt.weights or (group.compact and opt.counts) or false
+    if show_total then
+        local text = opt.weights and (group.known and string.format("%.2f kg", group.kg) or "-- kg") or ""
+        if group.compact then
+            bounds(h.total, 7, opt.height - 2, width - 14, 17)
+            if opt.counts then text = "(" .. group.count .. ")   " .. text end
+        else
+            bounds(h.total, width - right - 9, 0, right, height - 1)
+        end
+        h.total:TextControl():SetTextColor(GetARGB(245, 209, 213, 211))
+        h.total:TextControl():SetText(text)
+    end
+    h.total:Show(show_total)
+    h.bg:Show(true)
+end
+
+-- Read only. No own copy of SortingPlus settings or changes to its
+-- comparator, MCM, favorites or magazine state. Unknown kinds stay visible.
+local function describe(sec, sp)
+    local kind = sp and sp.get_sort_kind and sp.get_sort_kind(sec)
+    kind = kind or SYS_GetParam(0, sec, "kind", "na")
+    return {
+        kind=kind,
+        mag=kind == "mags" or SYS_GetParam(1, sec, "is_mag", false),
+        component=SYS_GetParam(1, sec, "is_component", false),
+        favorite=sp and sp.SORTFAVS and sp.is_favorite and sp.is_favorite(sec),
+        trash=sp and sp.SORTJUNK and sp.is_junk and sp.is_junk(sec)
+    }
+end
+
+local function weight_of(id, sec)
+    local obj = level.object_by_id(id)
+    if obj and obj:section() == sec then
+        local value = obj:weight()
+        if type(value) == "number" and value >= 0 and value < math.huge then return value end
+    end
+    return nil
+end
+
+-- Real stacks are keyed by object ID. For ammunition, the *values*
+-- are round counts. Summing those as extra inventory objects is incorrect.
+local function stack(ci, weigh)
+    local count, kg = 1, 0
+    if weigh then kg = weight_of(ci.ID, ci.section) end
+    if ci.childs then
+        for id in pairs(ci.childs) do
+            if type(id) == "number" and id ~= ci.ID then
+                count = count + 1
+                if weigh and kg then
+                    local child = weight_of(id, ci.section)
+                    if child then kg = kg + child else kg = nil end
+                end
+            end
+        end
+    end
+    return count, kg
+end
+
+local function near(a, b)
+    return math.abs(a - b) < 0.05
+end
+
+local function snapshot(cc, s)
+    local sp = rawget(_G, "zzz_rax_sortingplus_mcm")
+    local mb = rawget(_G, "magazine_binder")
+    local entries, info = {}, {}
+    for i = 1, #cc.cell do
+        local ci = cc.cell[i]
+        if ci and ci.section and ci.ID and ci.cell:IsShown() then
+            local sec = ci.section
+            local meta = info[sec]
+            if not meta then
+                meta = describe(sec, sp)
+                info[sec] = meta
+            end
+            local carried = meta.mag and mb and mb.is_carried_mag and mb.is_carried_mag(ci.ID)
+            local base = inventory_sections_layout.category(meta.kind, meta.mag, meta.component,
+                                                            meta.favorite, meta.trash, carried)
+            local spec = inventory_sections_rules.resolve(sec, base)
+            local count, kg = stack(ci, s.opt.weights)
+            local pos = ci.cell:GetWndPos()
+            local old = s.placed[ci]
+            local ox, oy = pos.x, pos.y
+            if old and near(pos.x, old.x) and near(pos.y, old.y) then
+                ox, oy = old.ox, old.oy
+            end
+            entries[#entries + 1] = {
+                ci=ci, id=ci.ID, section=sec, spec=spec, count=count, kg=kg,
+                base=base, pin=inventory_sections_rules.pin(sec),
+                watch=string.sub(meta.kind, 1, 2) == "w_" and meta.kind ~= "w_ammo",
+                width=ci.cell:GetWidth(), height=ci.cell:GetHeight(), ox=ox, oy=oy
+            }
+        elseif ci and ci.cell and ci.cell:IsShown() then
+            error("visible cell without item identity")
+        end
+    end
+    return entries, sp and sp.item_order
+end
+
+local function move(ci, x, y)
+    local pos = point(x, y)
+    ci.cell:SetWndPos(pos)
+    -- Highlight is a sibling of the hit window. Icon layers are children.
+    if ci.hl then ci.hl:SetWndPos(pos) end
+end
+
+local function mark(ci, entry)
+    if entry and entry.pin and not entry.folded then
+        local stripe = ci.inv_sections_pin
+        if not stripe then
+            stripe = xml:InitStatic("band", ci.cell)
+            ci.inv_sections_pin = stripe
+            stripe:SetTextureColor(GetARGB(255, 255, 207, 89))
+        end
+        local w = math.min(10, entry.width)
+        bounds(stripe, (entry.width-w)/2, 0, w, 3)
+        stripe:Show(true)
+    elseif ci.inv_sections_pin then
+        ci.inv_sections_pin:Show(false)
+    end
+end
+
+local function forget(cc, s)
+    inventory_sections_controls.cancel(cc)
+    for ci in pairs(s.placed) do mark(ci) end
+    s.groups, s.ranks, s.subject = nil, nil, nil
+    s.height, s.placed, s.gaps = nil, {}, nil
+    s.moving, s.weapons = nil, nil
+    for _, h in ipairs(s.pool) do h.bg:Show(false) end
+end
+
+local function restore(cc, s, resize)
+    local had = s.height ~= nil
+    -- If the hit window moved but its highlight failed, this item is
+    -- neither fully at the old location nor at the new one.
+    if s.moving then
+        local item = s.moving
+        pcall(move, item.ci, item.ox, item.oy)
+        pcall(mark, item.ci)
+        s.placed[item.ci] = nil
+    end
+    for ci, old in pairs(s.placed) do
+        if ci.cell and ci.section and ci.ID then
+            local p = ci.cell:GetWndPos()
+            if near(p.x, old.x) and near(p.y, old.y) then
+                move(ci, old.ox, old.oy)
+            end
+        end
+    end
+    forget(cc, s)
+    if had and resize then cc:Scroll_Reinit(true) end
+end
+
+local function fail(cc, s, why)
+    s.live = false
+    log("%s using native layout for this opening (%s)", tostring(cc.ID), tostring(why))
+    local ok, err = pcall(restore, cc, s, true)
+    if not ok then
+        s.height = nil
+        log("Restore failed in %s (%s)", tostring(cc.ID), tostring(err))
+    end
+end
+
+local function render(cc, s)
+    local opt = s.opt
+    local width = cc.scroll:GetWidth()
+    local entries, ranks = snapshot(cc, s)
+    local rules = inventory_sections_rules
+    local groups, height = inventory_sections_layout.plan(entries, width, cc.grid_size,
+        cc.grid_line, utils_xml.screen_ratio(), opt.height, ranks,
+        rules.order(), rules.folds(cc.ID), rules.partners(), opt.counts or opt.weights)
+    local changed = s.height ~= height or s.width ~= width or s.viewport ~= cc.scroll:GetHeight()
+
+    -- Plan and validate every rectangle before moving the first cell.
+    -- No live object references or writable copies of the game grid.
+    for index, group in ipairs(groups) do
+        local h = s.pool[index] or create_header(cc, s)
+        paint(h, group, opt)
+    end
+    for index = #groups + 1, #s.pool do s.pool[index].bg:Show(false) end
+
+    local next_placed, weapons = {}, {}
+    local scroll = cc.scroll_pos or 0
+    local anchor, offset, target
+    local focus = s.focus
+    if focus then
+        for _, group in ipairs(groups) do
+            if group.spec.key == focus.key then
+                target = group.y - (focus.top or 0)
+                break
+            end
+        end
+    end
+    for _, entry in ipairs(entries) do
+        local ci = entry.ci
+        local old = s.placed[ci]
+        if focus and focus.id and not entry.folded and cc.indx_id[focus.id] == ci.indx then
+            if entry.y >= scroll and entry.y + entry.height <= scroll + cc.scroll:GetHeight() then
+                target = scroll
+            else
+                target = entry.y - opt.height - 4
+            end
+        end
+        if scroll > 0 and old and not old.folded and not entry.folded
+           and old.id == entry.id and old.y >= scroll
+           and (not anchor or old.y < anchor) then
+            anchor, offset = old.y, entry.y - old.y
+        end
+        s.moving = entry
+        move(ci, entry.x, entry.y)
+        mark(ci, entry)
+        s.moving = nil
+        s.placed[ci] = entry
+        next_placed[ci] = entry
+        if entry.watch then weapons[#weapons + 1] = entry end
+    end
+    for ci in pairs(s.placed) do
+        if not next_placed[ci] then mark(ci) end
+    end
+    s.placed, s.groups, s.ranks, s.focus = next_placed, groups, ranks, nil
+    s.weapons, s.next_check = weapons, time_global() + 200
+    s.height, s.width, s.viewport = height, width, cc.scroll:GetHeight()
+    if changed then cc:Scroll_Reinit(true) end
+    if target then
+        cc:Scroll_SetPos(target)
+    elseif offset and offset ~= 0 then
+        cc:Scroll_SetPos(scroll + offset)
+    end
+    s.dirty = false
+    if opt.diagnostics then
+        log("%s, %d cells, %d sections, %.0f x %.0f, content %.0f",
+            cc.ID, #entries, #groups, width, s.viewport, height)
+    end
+end
+
+-- Match GAMMA Fast Transfer's physical key test. The inventory's
+-- holding_shift flag only tracks left Shift and can outlive a release.
+local function shifting(cc)
+    local mode = cc.owner.mode
+    if mode ~= "loot" and mode ~= "trade" then return false end
+    if not key_state then return cc.owner.holding_shift end
+    return (key_state(DIK_keys.DIK_LSHIFT) or 0) ~= 0
+        or (key_state(DIK_keys.DIK_RSHIFT) or 0) ~= 0
+end
+
+local function release(cc, s)
+    if s and s.gaps and not shifting(cc) then
+        s.gaps, s.dirty = nil, true
+    end
+end
+
+-- Inventory Tetris and older Pack Grid builds update revealed loot
+-- themselves. Only mark their layout dirty while it owns this pane.
+local function loot_layout(cc)
+    local s = cc.inv_sections
+    if s and (s == cc.it_loot or s == cc.pg_loot) then return s end
+end
+
+local function hold_slots(cc)
+    if not shifting(cc) then return false end
+    if not cc.inv_sections_watch and loot_layout(cc) then
+        local update = cc.Update
+        cc.Update = function(self, ...)
+            release(self, loot_layout(self))
+            return update(self, ...)
+        end
+        cc.inv_sections_watch = true
+    end
+    return true
+end
+
+local function service(cc, s)
+    if not s.live or cc.ignore_scroll or cc.sorter or cc.deferred then return end
+    if cc.owner.item_in_hold or (cc.hold and cc.hold.idx) then return end
+    release(cc, s)
+    -- HD Inventory Icons can call Set on a gun in a delayed attachment
+    -- event, restoring native coordinates without issuing a bag callback.
+    -- Check only these cells, without rescanning stacks or weighing items.
+    if not s.dirty and s.weapons and #s.weapons > 0 and time_global() >= s.next_check then
+        s.next_check = time_global() + 200
+        for _, item in ipairs(s.weapons) do
+            local wnd = item.ci.cell
+            local pos = wnd:GetWndPos()
+            if not near(pos.x, item.x) or not near(pos.y, item.y)
+               or not near(wnd:GetWidth(), item.width) or not near(wnd:GetHeight(), item.height) then
+                s.dirty = true
+                break
+            end
+        end
+    end
+    if s.dirty or s.width ~= cc.scroll:GetWidth() or s.viewport ~= cc.scroll:GetHeight() then
+        render(cc, s)
+    end
+    if s.pending or cc.owner.inv_sections_press then inventory_sections_controls.service(cc, s) end
+end
+
+local function update(cc, s)
+    local ok, why = pcall(service, cc, s)
+    if not ok then fail(cc, s, why) end
+end
+
+-- Attach to the selected UIInventory instances only. Capture the effective
+-- methods after Antifreeze and other GUI addons have installed their hooks.
+local function attach(cc)
+    if cc.inv_sections then return cc.inv_sections end
+    local base_update, base_reset, callback = cc.Update, cc.Reset, cc.Callback
+    local get_height, set_pos = cc.Scroll_GetHeight, cc.Scroll_SetPos
+    assert(base_update and base_reset and callback and get_height and set_pos
+           and cc.Scroll_Reinit and cc.scroll and cc.st and cc.cell, "unsupported bag API")
+    local s = {pool={}, placed={}}
+    cc.inv_sections = s
+
+    cc.Reset = function(self, ...)
+        -- Reset discards all live cells before filling the next tab/bag.
+        if s.height then forget(self, s) end
+        s.dirty = true
+        return base_reset(self, ...)
+    end
+
+    cc.Callback = function(self, name, ...)
+        if name == "On_CC_Add" or name == "On_CC_Remove" then s.dirty = true end
+        return callback(self, name, ...)
+    end
+
+    cc.Scroll_GetHeight = function(self, extra, element)
+        if s.height and not element then
+            return s.height + (extra or 0) * (self.grid_size + self.grid_line)
+        end
+        return get_height(self, extra, element)
+    end
+
+    cc.Scroll_SetPos = function(self, ...)
+        -- GAMMA has a second short-content test in Scroll_SetPos that
+        -- bypasses Scroll_GetHeight. Lift it only for that one invocation.
+        local raw = self.row_end
+        local step = self.grid_size + self.grid_line
+        if s.height and raw * step < self.scroll:GetHeight() and s.height >= self.scroll:GetHeight() then
+            self.row_end = math.ceil(s.height / step)
+            local ok, result = pcall(set_pos, self, ...)
+            self.row_end = raw
+            if not ok then error(result) end
+            return result
+        end
+        return set_pos(self, ...)
+    end
+
+    cc.Update = function(self, ...)
+        if not s.live then return base_update(self, ...) end
+        if self.sorter or self.deferred then
+            s.dirty = true
+            local result = base_update(self, ...)
+            if not self.sorter and not self.deferred then update(self, s) end
+            return result
+        end
+        update(self, s)
+        return base_update(self, ...)
+    end
+    return s
+end
+
+local function allowed(gui, id, opt)
+    if not opt.enabled then return false end
+    if id == "actor_bag" then
+        return gui.mode == "inventory" or gui.mode == "loot" or gui.mode == "repair"
+    end
+    if id == "npc_bag" then
+        if not (opt.stashes and gui.mode == "loot" and gui.npc_is_box) then return false end
+        local search = rawget(_G, "zzzz_loot_searching_mcm")
+        if search then
+            return search.get_config and search.get_config("enable_containers") == false
+        end
+        return not rawget(_G, "zzzz_loot_searching")
+    end
+    return opt.trade and gui.mode == "trade"
+end
+
+local function configure(gui, opt)
+    if opt.enabled then inventory_sections_controls.bind(gui) end
+    -- UpdateItems also runs after favorite toggles and changes to an
+    -- existing stack or equipped attachment that do not resize the grid.
+    if opt.enabled and not gui.inv_sections_refresh and gui.UpdateItems then
+        local original = gui.UpdateItems
+        gui.UpdateItems = function(self, ...)
+            for _, id in ipairs(bags) do
+                local bag = self.CC[id]
+                if bag and bag.inv_sections then bag.inv_sections.dirty = true end
+            end
+            return original(self, ...)
+        end
+        gui.inv_sections_refresh = true
+    end
+    for _, id in ipairs(bags) do
+        local cc = gui.CC[id]
+        if cc and not cc.manual and not cc.showcase and not cc.disable_scroll then
+            cc.inv_sections_hold = opt.enabled and hold_slots or nil
+            local s = cc.inv_sections
+            if cc:IsShown() and allowed(gui, id, opt) then
+                s = s or attach(cc)
+                s.opt, s.live, s.dirty = opt, true, true
+                update(cc, s)
+            elseif s and s.live then
+                s.live = false
+                restore(cc, s, cc:IsShown())
+            end
+        end
+    end
+end
+
+local function show(name)
+    if name ~= "UIInventory" then return end
+    local gui = ui_inventory and ui_inventory.GUI
+    if not (gui and gui.CC) then return end
+    if gui.CC.actor_bag and gui.CC.actor_bag.RebuildCategoryHeaders then
+        if not conflict_reported then
+            log("Another category header provider is active. Disable FIUT to use Inventory Sections.")
+            conflict_reported = true
+        end
+        return
+    end
+    local ok, why = pcall(function() configure(gui, inventory_sections_mcm.settings()) end)
+    if not ok then
+        log("Inventory setup failed (%s)", tostring(why))
+        for _, id in ipairs(bags) do
+            local cc = gui.CC[id]
+            if cc and cc.inv_sections and cc.inv_sections.live then fail(cc, cc.inv_sections, why) end
+        end
+    end
+end
+
+local function hide(name)
+    if name ~= "UIInventory" then return end
+    local gui = ui_inventory and ui_inventory.GUI
+    if not (gui and gui.CC) then return end
+    for _, id in ipairs(bags) do
+        local cc = gui.CC[id]
+        local s = cc and cc.inv_sections
+        if s and s.live then
+            s.live = false
+            local ok, why = pcall(restore, cc, s, false)
+            if not ok then log("Cleanup failed (%s)", tostring(why)) end
+        end
+    end
+end
+
+local function changed()
+    if ui_inventory and ui_inventory.GUI and ui_inventory.GUI:IsShown() then show("UIInventory") end
+end
+
+function on_game_start()
+    if registered then return end
+    registered = true
+    inventory_sections_controls.install()
+    RegisterScriptCallback("save_state", inventory_sections_rules.save)
+    RegisterScriptCallback("load_state", inventory_sections_rules.load)
+    RegisterScriptCallback("GUI_on_show", show)
+    RegisterScriptCallback("GUI_on_hide", hide)
+    RegisterScriptCallback("on_option_change", changed)
+    log("v%s ready", VERSION)
+end

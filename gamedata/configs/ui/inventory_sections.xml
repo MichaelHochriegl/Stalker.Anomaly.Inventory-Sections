@@ -1,0 +1,11 @@
+<w>
+    <band x="0" y="0" width="1" height="1" stretch="1">
+        <texture>ui_inGame2_white_rect</texture>
+    </band>
+    <caption x="0" y="0" width="1" height="1">
+        <text font="letterica16" align="l" vert_align="c"/>
+    </caption>
+    <total x="0" y="0" width="1" height="1">
+        <text font="letterica16" align="r" vert_align="c"/>
+    </total>
+</w>

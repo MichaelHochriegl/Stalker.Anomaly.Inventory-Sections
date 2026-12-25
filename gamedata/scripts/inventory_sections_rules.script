@@ -1,0 +1,179 @@
+-- Save only plain section names, category IDs and their order. Never
+-- serialize live objects, widget references, callbacks or engine item IDs.
+local data, pins, links
+local supported = {actor_bag=true, npc_bag=true, actor_trade_bag=true, npc_trade_bag=true}
+
+local function clean(source)
+    local result = {version=1, order={}, pinned={}, assigned={}, folded={}, pairs={}}
+    if type(source) ~= "table" or source.version ~= 1 then return result end
+    local layout = inventory_sections_layout
+    local function list(input, out, category)
+        if type(input) ~= "table" then return end
+        local seen = {}
+        for _, name in ipairs(input) do
+            if type(name) == "string" and name ~= "" and not seen[name]
+               and (not category or layout.lookup(name)) then
+                out[#out+1], seen[name] = name, true
+            end
+        end
+    end
+    list(source.order, result.order, true)
+    list(source.pinned, result.pinned, false)
+    if type(source.pairs) == "table" then
+        local used = {}
+        for _, pair in ipairs(source.pairs) do
+            if type(pair) == "table" then
+                local a, b = pair[1], pair[2]
+                if layout.lookup(a) and layout.lookup(b) and a ~= b and not used[a] and not used[b] then
+                    result.pairs[#result.pairs+1] = {a,b}
+                    used[a], used[b] = true, true
+                end
+            end
+        end
+    end
+    if type(source.assigned) == "table" then
+        for sec, key in pairs(source.assigned) do
+            if type(sec) == "string" and sec ~= "" and layout.assignable(key) then
+                result.assigned[sec] = key
+            end
+        end
+    end
+    if type(source.folded) == "table" then
+        for bag, map in pairs(source.folded) do
+            if supported[bag] and type(map) == "table" then
+                for key, value in pairs(map) do
+                    if value == true and layout.lookup(key) then
+                        result.folded[bag] = result.folded[bag] or {}
+                        result.folded[bag][key] = true
+                    end
+                end
+            end
+        end
+    end
+    return result
+end
+
+local function index_pins()
+    pins = {}
+    for i, sec in ipairs(data.pinned) do pins[sec] = i end
+end
+
+function load(mdata)
+    data = clean(mdata and mdata.inventory_sections)
+    index_pins()
+    links = {}
+    for _, pair in ipairs(data.pairs) do
+        links[pair[1]], links[pair[2]] = pair[2], pair[1]
+    end
+end
+
+function save(mdata)
+    local saved = clean(data)
+    if #saved.order == 0 and #saved.pinned == 0 and #saved.pairs == 0
+       and not next(saved.assigned) and not next(saved.folded) then
+        mdata.inventory_sections = nil
+    else
+        mdata.inventory_sections = saved
+    end
+end
+
+function order() return data.order end
+function folds(bag) return data.folded[bag] end
+function pin(sec) return pins[sec] end
+function assignment(sec) return data.assigned[sec] end
+function partners() return links end
+
+function pair(a,b)
+    local layout = inventory_sections_layout
+    if not layout.lookup(a) or not layout.lookup(b) or a == b or links[a] or links[b] then return end
+    data.pairs[#data.pairs+1] = {a,b}
+    links[a], links[b] = b, a
+end
+
+function unpair(key)
+    local mate = links[key]
+    if not mate then return end
+    links[key], links[mate] = nil, nil
+    for i, pair in ipairs(data.pairs) do
+        if pair[1] == key or pair[2] == key then
+            table.remove(data.pairs, i)
+            return
+        end
+    end
+end
+
+function swap(key, ranks)
+    local mate = links[key]
+    if not mate then return end
+    local list = inventory_sections_layout.sequence(ranks, data.order, links)
+    for i, name in ipairs(list) do
+        if name == key then list[i] = mate
+        elseif name == mate then list[i] = key end
+    end
+    data.order = list
+end
+
+function resolve(sec, base)
+    local key = data.assigned[sec]
+    if key and inventory_sections_layout.assignable(base.key) then
+        return inventory_sections_layout.lookup(key) or base
+    end
+    return base
+end
+
+function toggle_pin(sec)
+    if pins[sec] then
+        table.remove(data.pinned, pins[sec])
+    else
+        table.insert(data.pinned, 1, sec)
+    end
+    index_pins()
+end
+
+function assign(sec, key)
+    if key == nil or inventory_sections_layout.assignable(key) then
+        data.assigned[sec] = key
+    end
+end
+
+function fold(bag, key, value)
+    if not supported[bag] or not inventory_sections_layout.lookup(key) then return end
+    local map = data.folded[bag] or {}
+    map[key] = value and true or nil
+    data.folded[bag] = next(map) and map or nil
+end
+
+function expand_all(bag)
+    data.folded[bag] = nil
+end
+
+-- Dragging down inserts after the target, dragging up inserts before.
+-- All other categories retain their relative order, including absent ones.
+function move(key, target, ranks)
+    if target == links[key] then return swap(key, ranks) end
+    local list = inventory_sections_layout.sequence(ranks, data.order, links)
+    local blocks = {}
+    local from, to
+    for i, name in ipairs(list) do
+        if not links[name] or list[i-1] ~= links[name] then blocks[#blocks+1] = {} end
+        local block = blocks[#blocks]
+        block[#block+1] = name
+        if name == key then from = #blocks end
+        if name == target then to = #blocks end
+    end
+    if target == "first" then to = 1 end
+    if target == "last" then to = #blocks end
+    if from and to and from ~= to then
+        table.insert(blocks, to, table.remove(blocks, from))
+        data.order = {}
+        for _, block in ipairs(blocks) do
+            for _, name in ipairs(block) do data.order[#data.order+1] = name end
+        end
+    end
+end
+
+function automatic()
+    data.order = {}
+end
+
+load(nil)
